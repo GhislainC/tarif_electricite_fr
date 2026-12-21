@@ -44,9 +44,10 @@
         }
       },
       "reconfigure": {
-        "title": "Calcul des périodes",
-        "description": "Pour HP/HC, choisissez comment calculer la période actuelle. L'écran suivant affichera les réglages associés à votre choix.",
+        "title": "Contrat",
+        "description": "Votre puissance souscrite, comme sur votre facture. Pour Heures Creuses, aussi la façon de déterminer la période en cours : l'étape suivante affiche les réglages de votre choix. Les entités gardent leurs identifiants et leur historique.",
         "data": {
+          "power": "Puissance souscrite",
           "period_source": "Calcul des périodes"
         }
       },
@@ -84,7 +85,8 @@
       "missing_new_offpeak": "Indiquez les nouvelles heures creuses qui commencent à cette date.",
       "missing_change_date": "Indiquez la date de début des nouvelles heures, ou videz-les.",
       "required_period_entity": "Sélectionnez l’entité qui indique la période actuelle.",
-      "invalid_period_entity": "Choisissez un capteur binaire, un input_boolean ou un interrupteur externe, pas une entité de cette intégration."
+      "invalid_period_entity": "Choisissez un capteur binaire, un input_boolean ou un interrupteur externe, pas une entité de cette intégration.",
+      "already_configured": "Cette option est déjà configurée avec cette puissance."
     },
     "abort": {
       "already_configured": "Cette option et cette puissance sont déjà configurées.",

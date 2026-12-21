@@ -469,7 +469,8 @@ async def test_old_fixed_cost_option_off_leaves_the_dashboard_alone(
 async def test_options_flow_only_for_hphc(hass: HomeAssistant, network) -> None:
     entry = await _setup(hass, {"option": "tempo", "power": 9})
     assert entry.supports_options is False
-    assert TarifConfigFlow.async_supports_reconfigure(entry) is False
+    # the power can still change
+    assert TarifConfigFlow.async_supports_reconfigure(entry) is True
 
 
 async def test_reconfigure_flow_switches_period_source_and_preserves_settings(
@@ -553,12 +554,123 @@ async def test_reconfigure_flow_switches_period_source_and_preserves_settings(
     assert entry.runtime_data.offpeak_on(date(2027, 8, 1)) == [(time(2), time(8))]
 
 
-async def test_base_does_not_support_reconfiguration(
+def _reconfigure_context(entry: MockConfigEntry) -> dict:
+    return {"source": config_entries.SOURCE_RECONFIGURE, "entry_id": entry.entry_id}
+
+
+async def test_reconfigure_changes_the_power_and_keeps_the_entities(
+    hass: HomeAssistant, network
+) -> None:
+    from homeassistant.helpers import entity_registry as er
+
+    entry = await _setup(hass, {"option": "base", "power": 6})
+    hass.config_entries.async_update_entry(entry, title="Tarif Bleu Base 6 kVA")
+    await hass.async_block_till_done()
+    registry = er.async_get(hass)
+    before = {
+        e.entity_id: e.unique_id for e in er.async_entries_for_config_entry(registry, entry.entry_id)
+    }
+    assert before and all(u.startswith("base_6_") for u in before.values())
+
+    result = await hass.config_entries.flow.async_init(DOMAIN, context=_reconfigure_context(entry))
+    assert result["step_id"] == "reconfigure"
+    assert {key.schema for key in result["data_schema"].schema} == {"power"}
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"power": "9"})
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    await hass.async_block_till_done()
+
+    assert entry.data == {"option": "base", "power": 9}
+    assert entry.unique_id == "base_9"
+    assert entry.title == "Tarif Bleu Base 9 kVA"
+    after = {
+        e.entity_id: e.unique_id for e in er.async_entries_for_config_entry(registry, entry.entry_id)
+    }
+    # same entity ids, so the same history; only the unique ids moved
+    assert after == {k: v.replace("base_6_", "base_9_", 1) for k, v in before.items()}
+    coordinator = entry.runtime_data
+    assert coordinator.power == 9
+    assert coordinator.data.tariff.power == 9
+
+
+async def test_reconfigure_keeps_a_title_the_user_chose(hass: HomeAssistant, network) -> None:
+    entry = await _setup(hass, {"option": "tempo", "power": 9})
+    result = await hass.config_entries.flow.async_init(DOMAIN, context=_reconfigure_context(entry))
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"power": "12"})
+    assert result["reason"] == "reconfigure_successful"
+    await hass.async_block_till_done()
+    assert entry.title == "test"
+    assert entry.unique_id == "tempo_12"
+
+
+async def test_reconfigure_refuses_a_power_already_set_up(
     hass: HomeAssistant, network
 ) -> None:
     entry = await _setup(hass, {"option": "base", "power": 6})
+    await _setup(hass, {"option": "base", "power": 9})
+    result = await hass.config_entries.flow.async_init(DOMAIN, context=_reconfigure_context(entry))
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"power": "9"})
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "already_configured"}
+    assert entry.data["power"] == 6
+    # the same power again is no conflict: nothing changes
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"power": "6"})
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.unique_id == "base_6"
 
-    assert TarifConfigFlow.async_supports_reconfigure(entry) is False
+
+async def test_reconfigure_hphc_power_and_source_together(hass: HomeAssistant, network) -> None:
+    hass.states.async_set("input_boolean.heures_creuses", "on")
+    entry = await _setup(
+        hass, {"option": "hphc", "power": 6}, {"offpeak_hours": "22:00-06:00"}
+    )
+    result = await hass.config_entries.flow.async_init(DOMAIN, context=_reconfigure_context(entry))
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"power": "12", "period_source": "entity"}
+    )
+    assert result["step_id"] == "reconfigure_entity"
+    # nothing is saved before the last step
+    assert entry.data["power"] == 6
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"period_entity": "input_boolean.heures_creuses"}
+    )
+    assert result["reason"] == "reconfigure_successful"
+    await hass.async_block_till_done()
+    assert entry.data["power"] == 12
+    assert entry.unique_id == "hphc_12"
+    assert entry.options["period_entity"] == "input_boolean.heures_creuses"
+    assert entry.runtime_data.data.tariff.power == 12
+
+
+async def test_prices_kept_for_another_power_are_not_reused(
+    hass: HomeAssistant, network, hass_storage
+) -> None:
+    """After a change of power, the prices remembered for the old one are dropped:
+    with every source down, no price beats a wrong one."""
+    entry = MockConfigEntry(
+        domain=DOMAIN, data={"option": "base", "power": 9}, unique_id="base_9", title="test"
+    )
+    stale = {
+        "option": "base",
+        "power": 6,
+        "valid_from": "2026-08-01",
+        "subscription_monthly": 15.9,
+        "prices": {"base": 0.2001},
+        "source": "cre",
+    }
+    hass_storage[f"{DOMAIN}.{entry.entry_id}"] = {
+        "version": 1,
+        "key": f"{DOMAIN}.{entry.entry_id}",
+        "data": {"last": stale, "edf": stale},
+    }
+    network.clear_requests()
+    for url in (*CRE_URLS.values(), EDF_GRID_URL):
+        network.get(url, status=503)
+    await hass.config.async_set_time_zone("Europe/Paris")
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is config_entries.ConfigEntryState.SETUP_RETRY
 
 
 async def test_options_flow_hphc_checks_offpeak(hass: HomeAssistant, network) -> None:

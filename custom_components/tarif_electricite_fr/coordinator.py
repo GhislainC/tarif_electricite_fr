@@ -157,10 +157,14 @@ class TarifCoordinator(DataUpdateCoordinator[TarifData]):
         stored = await self._store.async_load() or {}
         self._cre_text = stored.get("cre_text")
         self._cre_modified = stored.get("cre_modified")
-        if edf := stored.get("edf"):
-            self._edf = Tariff.from_dict(edf)
-        if last := stored.get("last"):
-            self._last = Tariff.from_dict(last)
+        # Prices of another power are those from before a change of power
+        # (reconfigure): they would be wrong, the next fetch finds the right ones.
+        if (edf := stored.get("edf")) and (tariff := Tariff.from_dict(edf)).power == self.power:
+            self._edf = tariff
+        if (last := stored.get("last")) and (
+            tariff := Tariff.from_dict(last)
+        ).power == self.power:
+            self._last = tariff
         self._colours = {
             date.fromisoformat(day): colour for day, colour in stored.get("colours", {}).items()
         }

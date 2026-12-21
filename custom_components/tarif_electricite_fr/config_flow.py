@@ -38,6 +38,7 @@ from .const import (
     DEFAULT_OFFPEAK,
     DOMAIN,
     OPTION_HPHC,
+    OPTION_TEMPO,
     OPTIONS,
     PERIOD_SOURCE_ENTITY,
     PERIOD_SOURCE_SCHEDULE,
@@ -47,6 +48,23 @@ from .const import (
 from .periods import parse_offpeak
 
 _TITLES = {"base": "Base", "hphc": "Heures Creuses", "tempo": "Tempo"}
+
+
+def _title(option: str, power: int) -> str:
+    return f"Tarif Bleu {_TITLES[option]} {power} kVA"
+
+
+def _power_schema(option: str, default: int) -> dict[Any, Any]:
+    return {
+        vol.Required(CONF_POWER, default=str(default)): SelectSelector(
+            SelectSelectorConfig(
+                options=[str(p) for p in POWERS[option]],
+                mode=SelectSelectorMode.DROPDOWN,
+            )
+        )
+    }
+
+
 BINARY_ENTITY_DOMAINS = ("binary_sensor", "input_boolean", "switch")
 
 
@@ -242,16 +260,7 @@ class TarifConfigFlow(ConfigFlow, domain=DOMAIN):
                 return await self.async_step_entity()
             return await self.async_step_schedule()
 
-        schema: dict[Any, Any] = {
-            vol.Required(
-                CONF_POWER, default="6" if self._option != "tempo" else "9"
-            ): SelectSelector(
-                SelectSelectorConfig(
-                    options=[str(p) for p in POWERS[self._option]],
-                    mode=SelectSelectorMode.DROPDOWN,
-                )
-            )
-        }
+        schema = _power_schema(self._option, 9 if self._option == OPTION_TEMPO else 6)
         if self._option == OPTION_HPHC:
             schema |= _period_source_schema({})
         return self.async_show_form(step_id="power", data_schema=vol.Schema(schema))
@@ -298,7 +307,7 @@ class TarifConfigFlow(ConfigFlow, domain=DOMAIN):
         await self.async_set_unique_id(f"{self._option}_{self._power}")
         self._abort_if_unique_id_configured()
         return self.async_create_entry(
-            title=f"Tarif Bleu {_TITLES[self._option]} {self._power} kVA",
+            title=_title(self._option, self._power),
             data={CONF_OPTION: self._option, CONF_POWER: self._power},
             options=options,
         )
@@ -317,25 +326,69 @@ class TarifConfigFlow(ConfigFlow, domain=DOMAIN):
     @classmethod
     @callback
     def async_supports_reconfigure(cls, config_entry: ConfigEntry) -> bool:
-        """Expose source changes in the config-entry overflow menu."""
-        return config_entry.data[CONF_OPTION] == OPTION_HPHC
+        """The power, for every option, and the HP/HC period source."""
+        return True
 
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Choose which period source to configure from the overflow menu."""
+        """Change the subscribed power and, for HP/HC, the period source."""
         entry = self._get_reconfigure_entry()
-        if entry.data[CONF_OPTION] != OPTION_HPHC:
-            return self.async_abort(reason="reconfigure_not_supported")
+        option = entry.data[CONF_OPTION]
+        errors: dict[str, str] = {}
         if user_input is not None:
-            if user_input[CONF_PERIOD_SOURCE] == PERIOD_SOURCE_ENTITY:
-                return await self.async_step_reconfigure_entity()
-            return await self.async_step_reconfigure_schedule()
+            power = int(user_input[CONF_POWER])
+            other = self.hass.config_entries.async_entry_for_domain_unique_id(
+                DOMAIN, f"{option}_{power}"
+            )
+            if other is not None and other.entry_id != entry.entry_id:
+                errors["base"] = "already_configured"
+            else:
+                self._power = power
+                if option != OPTION_HPHC:
+                    return self._async_save_reconfigure(entry, None)
+                if user_input[CONF_PERIOD_SOURCE] == PERIOD_SOURCE_ENTITY:
+                    return await self.async_step_reconfigure_entity()
+                return await self.async_step_reconfigure_schedule()
 
+        schema = _power_schema(option, entry.data[CONF_POWER])
+        if option == OPTION_HPHC:
+            schema |= _period_source_schema(entry.options)
         return self.async_show_form(
-            step_id="reconfigure",
-            data_schema=vol.Schema(_period_source_schema(entry.options)),
+            step_id="reconfigure", data_schema=vol.Schema(schema), errors=errors
         )
+
+    @callback
+    def _async_save_reconfigure(
+        self, entry: ConfigEntry, options: dict[str, Any] | None
+    ) -> ConfigFlowResult:
+        """Save in one update, so the update listener reloads once.
+
+        The power is part of the entry's unique id and of its entities' ones:
+        they move together, so the entities keep their ids and their history.
+        The title follows the power unless the user renamed the entry.
+        """
+        updates: dict[str, Any] = {}
+        option = entry.data[CONF_OPTION]
+        old_power = entry.data[CONF_POWER]
+        if self._power is not None and self._power != old_power:
+            old_id, new_id = entry.unique_id, f"{option}_{self._power}"
+            registry = er.async_get(self.hass)
+            for entity in er.async_entries_for_config_entry(registry, entry.entry_id):
+                if old_id and entity.unique_id.startswith(f"{old_id}_"):
+                    registry.async_update_entity(
+                        entity.entity_id,
+                        new_unique_id=new_id + entity.unique_id.removeprefix(old_id),
+                    )
+            updates["data"] = {**entry.data, CONF_POWER: self._power}
+            updates["unique_id"] = new_id
+            if entry.title == _title(option, old_power):
+                updates["title"] = _title(option, self._power)
+        if options is not None:
+            updates["options"] = options
+        # The config-entry update listener reloads the integration.
+        self.hass.config_entries.async_update_entry(entry, **updates)
+        return self.async_abort(reason="reconfigure_successful")
 
     async def async_step_reconfigure_entity(
         self, user_input: dict[str, Any] | None = None
@@ -355,9 +408,7 @@ class TarifConfigFlow(ConfigFlow, domain=DOMAIN):
             if not errors:
                 options = dict(current)
                 options.update(_period_options(period_input, current))
-                # The config-entry update listener reloads the integration.
-                self.hass.config_entries.async_update_entry(entry, options=options)
-                return self.async_abort(reason="reconfigure_successful")
+                return self._async_save_reconfigure(entry, options)
 
         return self.async_show_form(
             step_id="reconfigure_entity",
@@ -393,9 +444,7 @@ class TarifConfigFlow(ConfigFlow, domain=DOMAIN):
             )
             if not errors:
                 options[CONF_PERIOD_SOURCE] = PERIOD_SOURCE_SCHEDULE
-                # The config-entry update listener reloads the integration.
-                self.hass.config_entries.async_update_entry(entry, options=options)
-                return self.async_abort(reason="reconfigure_successful")
+                return self._async_save_reconfigure(entry, options)
 
         return self.async_show_form(
             step_id="reconfigure_schedule",

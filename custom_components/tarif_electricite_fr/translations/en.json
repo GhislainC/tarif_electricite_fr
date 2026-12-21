@@ -44,9 +44,10 @@
         }
       },
       "reconfigure": {
-        "title": "Period calculation",
-        "description": "For HP/HC, choose how the current period is determined. The next step will show the settings for your choice.",
+        "title": "Contract",
+        "description": "Your subscribed power, as on your bill. For HP/HC, also how the current period is determined: the next step shows the settings for your choice. Entities keep their ids and history.",
         "data": {
+          "power": "Subscribed power",
           "period_source": "Period calculation"
         }
       },
@@ -84,7 +85,8 @@
       "missing_new_offpeak": "Write the new off-peak hours that start on this date.",
       "missing_change_date": "Enter the date the new hours start, or empty the new hours.",
       "required_period_entity": "Select the entity that reports the current period.",
-      "invalid_period_entity": "Select an external binary sensor, input boolean, or switch, not an entity from this integration."
+      "invalid_period_entity": "Select an external binary sensor, input boolean, or switch, not an entity from this integration.",
+      "already_configured": "This option is already set up with this power."
     },
     "abort": {
       "already_configured": "This option and power are already set up.",

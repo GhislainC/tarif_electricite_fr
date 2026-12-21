@@ -101,6 +101,7 @@ L'intégration ajoute sa carte au tableau de bord, sans rien installer : *Modifi
 2. Installez-la, redémarrez Home Assistant.
 3. *Paramètres* → *Appareils et services* → *Ajouter une intégration* → *Tarif électricité FR*.
 4. Choisissez l'option, puis la puissance (en kVA, sur votre facture). Pour Heures Creuses, le calcul par horaires reste le mode par défaut : recopiez les heures de votre facture (`22:00-06:00`, `1h/7h30 & 13h/14h30` ou `HC (22H30-6H30)`). Pour cette option, vous pouvez aussi suivre une entité booléenne calculée depuis le ZLinky (voir ci-dessous).
+5. Si votre puissance change (par exemple de 6 à 9 kVA), modifiez-la dans *Reconfigurer* (menu « … » de l'intégration) : les entités gardent leurs noms et leur historique.
 
 #### Suivre les heures creuses HP/HC depuis le ZLinky
 
@@ -234,6 +235,7 @@ The integration adds its own card to the dashboard, nothing to install: *Edit da
 2. Install it, restart Home Assistant.
 3. *Settings* → *Devices & services* → *Add integration* → *Tarif électricité FR*.
 4. Pick the option, then the power (in kVA, on your bill). For Heures Creuses, the configured timetable remains the default: enter the off-peak hours from your bill (`22:00-06:00`, `1h/7h30 & 13h/14h30` or `HC (22H30-6H30)`). For this option, you can also follow a Boolean entity calculated from ZLinky (see below).
+5. If your power changes (say from 6 to 9 kVA), change it under *Reconfigure* (the integration's “…” menu): the entities keep their names and their history.
 
 #### Follow HP/HC off-peak hours from ZLinky
 
